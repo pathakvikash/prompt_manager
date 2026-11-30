@@ -1,4 +1,5 @@
 """Read-only MCP (JSON-RPC 2.0) core over the prompt store. Pure functions, no Flask."""
+import hashlib
 import json
 import logging
 import re
@@ -32,25 +33,28 @@ def render(content: str, vals: Dict[str, str]) -> str:
     return VAR_RE.sub(lambda m: vals[m.group(1)], content)
 
 
-def slug(name: str, used: Optional[set] = None) -> str:
-    """Lowercase-dash slug; if `used` is given, avoid collisions with -2, -3 and record the result."""
-    base = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "prompt"
-    out, n = base, 2
-    while used is not None and out in used:
-        out, n = f"{base}-{n}", n + 1
-    if used is not None:
-        used.add(out)
-    return out
+def slug(name: str) -> str:
+    """Lowercase, runs of non [a-z0-9] become one dash, trimmed."""
+    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "prompt"
 
 
 def _slugs(prompts) -> Dict[str, Any]:
-    """slug -> Prompt, collisions resolved deterministically by sorted name."""
-    used: set = set()
-    return {slug(p.name, used): p for p in sorted(prompts, key=lambda p: p.name)}
+    """slug -> Prompt. Every member of a collision group gets a short hash of its own exact name,
+    so a slug never depends on which other prompts exist (except by joining/leaving a group)."""
+    groups: Dict[str, list] = {}
+    for p in prompts:
+        groups.setdefault(slug(p.name), []).append(p)
+    out: Dict[str, Any] = {}
+    for base, ps in groups.items():
+        for p in ps:
+            out[base if len(ps) == 1 else f"{base}-{hashlib.sha1(p.name.encode()).hexdigest()[:6]}"] = p
+    return out
 
 
 def _cap(text: str, limit: int) -> str:
-    return text if len(text) <= limit else text[:limit] + TRUNC_NOTE
+    """Cut to `limit` UTF-8 bytes on a character boundary, with a note."""
+    b = text.encode("utf-8")
+    return text if len(b) <= limit else b[:limit].decode("utf-8", "ignore") + TRUNC_NOTE
 
 
 class _BadParams(Exception):
@@ -122,12 +126,12 @@ def _check_args(args: Any, schema: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _text(text: str, is_error: bool = False, structured: Optional[dict] = None) -> Dict[str, Any]:
-    res: Dict[str, Any] = {"content": [{"type": "text", "text": _cap(text, MAX_RESULT)}]}
+    res: Dict[str, Any] = {"content": [{"type": "text", "text": _cap(text, MAX_RESULT - 1024)}]}
     if structured is not None:
         res["structuredContent"] = structured
     if is_error:
         res["isError"] = True
-    if len(json.dumps(res)) > MAX_RESULT:  # final guard: keep the text, drop the table
+    if len(json.dumps(res, ensure_ascii=False).encode("utf-8")) > MAX_RESULT:  # final guard: keep the text, drop the table
         res.pop("structuredContent", None)
         res["content"][0]["text"] = _cap(text, MAX_RESULT // 2)
     return res
@@ -150,7 +154,16 @@ def _search(manager, a):
     rows = [[p.name, p.category, ", ".join(p.tags), ", ".join(variables(p.content)), _preview(p.content)] for p in found]
     table = {"orrery": 1, "type": "table", "title": "Prompts",
              "columns": ["name", "category", "tags", "variables", "preview"], "rows": rows}
-    return _text(f"{len(rows)} prompts", structured=table)
+    # The host stores big tables as artifacts the model cannot read, so names go in the text too.
+    names, size = [], 0
+    for p in found:
+        size += len(p.name.encode("utf-8")) + 2
+        if size > 4096:
+            break
+        names.append(p.name)
+    more = len(found) - len(names)
+    text = f"{len(found)} prompts" + (": " + ", ".join(names) if names else "") + (f", … and {more} more" if more else "")
+    return _text(text, structured=table)
 
 
 def _get(manager, a):

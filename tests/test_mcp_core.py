@@ -48,12 +48,45 @@ def test_render_no_recursion_and_value_limits():
         render("[[a]]", {"a": 5})
 
 
-def test_slug_and_collisions(manager):
+def test_slug_basic():
     assert slug("  Hello, World!! ") == "hello-world"
-    used = set()
-    assert [slug("A b", used), slug("a-b", used), slug("A_B", used)] == ["a-b", "a-b-2", "a-b-3"]
-    names = [p["name"] for p in call(manager, "prompts/list")["result"]["prompts"]]
-    assert sorted(names) == ["big", "welcome-msg", "welcome-msg-2"]
+    assert slug("!!!") == "prompt"
+
+
+def slugs(m):
+    return {p["title"]: p["name"] for p in call(m, "prompts/list")["result"]["prompts"]}
+
+
+def test_slugs_stable_and_hashed_on_collision(manager):
+    s = slugs(manager)
+    assert s["Big"] == "big"
+    assert s["Welcome Msg"] != s["Welcome-Msg"] and s["Welcome Msg"].startswith("welcome-msg-")
+    manager.add_prompt(Prompt("welcome msg!", "third"))
+    s2 = slugs(manager)
+    assert s2["Big"] == "big"  # non-colliding untouched
+    assert s2["Welcome Msg"] == s["Welcome Msg"] and s2["Welcome-Msg"] == s["Welcome-Msg"]
+    assert len(set(s2.values())) == 4
+    manager.add_prompt(Prompt("Zebra", "z"))
+    assert {k: v for k, v in slugs(manager).items() if k != "Zebra"} == s2
+
+
+def test_caps_are_bytes_cjk(manager):
+    manager.add_prompt(Prompt("Cjk", "\u6f22" * 10000, "Misc"))  # 30000 bytes
+    t = tool(manager, "get_prompt", {"name": "Cjk"})["content"][0]["text"]
+    body = t.split("\n\n", 1)[1]
+    assert body.endswith("[truncated]") and len(body.encode()) <= 16 * 1024 + 20
+    assert "\ufffd" not in t
+    p = call(manager, "prompts/get", {"name": "cjk"})["result"]["messages"][0]["content"]["text"]
+    assert len(p.encode()) <= 16 * 1024 + 20 and p.endswith("[truncated]")
+
+
+def test_search_text_lists_names_and_caps(manager):
+    t = tool(manager, "search_prompts", {})["content"][0]["text"]
+    assert t.startswith("3 prompts: ") and "Big" in t and "Welcome Msg" in t
+    for i in range(60):
+        manager.add_prompt(Prompt("N" * 120 + str(i), "c"))
+    t = tool(manager, "search_prompts", {"limit": 50})["content"][0]["text"]
+    assert "more" in t and len(t.encode()) < 4300
 
 
 def test_initialize_ping_notifications(manager):
@@ -75,7 +108,7 @@ def test_tools_list_shape(manager):
 
 def test_search_table(manager):
     r = tool(manager, "search_prompts", {"query": "welcome", "tag": "HI"})
-    assert r["content"] == [{"type": "text", "text": "1 prompts"}]
+    assert r["content"] == [{"type": "text", "text": "1 prompts: Welcome Msg"}]
     s = r["structuredContent"]
     assert s["orrery"] == 1 and s["type"] == "table" and s["title"] == "Prompts"
     assert s["columns"] == ["name", "category", "tags", "variables", "preview"]
@@ -108,22 +141,21 @@ def test_render_prompt(manager):
 
 
 def test_prompts_get(manager):
-    r = call(manager, "prompts/get", {"name": "welcome-msg-2"})["result"]
+    sl = slugs(manager)
+    r = call(manager, "prompts/get", {"name": sl["Welcome-Msg"]})["result"]
     assert r["messages"] == [{"role": "user", "content": {"type": "text", "text": "Plain text"}}]
-    # sorted by name: "Welcome Msg" < "Welcome-Msg", so the spaced one owns the plain slug
-    r = call(manager, "prompts/get", {"name": "welcome-msg", "arguments": {"name": "A", "place": "B"}})["result"]
+    r = call(manager, "prompts/get", {"name": sl["Welcome Msg"], "arguments": {"name": "A", "place": "B"}})["result"]
     assert r["messages"][0]["content"]["text"] == "Hello A, welcome to B! A"
     assert "Greetings" in r["description"]
-    lst = {p["name"]: p for p in call(manager, "prompts/list")["result"]["prompts"]}
-    assert lst["welcome-msg"]["title"] == "Welcome Msg"
-    assert lst["welcome-msg"]["description"] == "Greetings · hi, tpl"
-    assert lst["welcome-msg"]["arguments"] == [{"name": "name", "required": True}, {"name": "place", "required": True}]
+    lst = {p["title"]: p for p in call(manager, "prompts/list")["result"]["prompts"]}
+    assert lst["Welcome Msg"]["description"] == "Greetings \u00b7 hi, tpl"
+    assert lst["Welcome Msg"]["arguments"] == [{"name": "name", "required": True}, {"name": "place", "required": True}]
 
 
 def test_errors(manager):
     assert call(manager, "nope")["error"]["code"] == -32601
     assert call(manager, "prompts/get", {"name": "missing"})["error"]["code"] == -32602
-    assert call(manager, "prompts/get", {"name": "welcome-msg"})["error"]["code"] == -32602
+    assert call(manager, "prompts/get", {"name": slugs(manager)["Welcome Msg"]})["error"]["code"] == -32602
     assert call(manager, "tools/call", {"name": "nope"})["error"]["code"] == -32602
     assert call(manager, "tools/call", {"name": "get_prompt", "arguments": {"name": "x", "extra": 1}})["error"]["code"] == -32602
     assert call(manager, "tools/call", {"name": "get_prompt", "arguments": {}})["error"]["code"] == -32602
