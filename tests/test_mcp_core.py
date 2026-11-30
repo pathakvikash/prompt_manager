@@ -100,7 +100,7 @@ def test_initialize_ping_notifications(manager):
 
 def test_tools_list_shape(manager):
     tools = call(manager, "tools/list")["result"]["tools"]
-    assert [t["name"] for t in tools] == ["search_prompts", "get_prompt", "render_prompt"]
+    assert [t["name"] for t in tools] == ["search_prompts", "get_prompt", "render_prompt", "suggest_prompts"]
     for t in tools:
         assert t["annotations"] == {"readOnlyHint": True}
         assert t["inputSchema"]["additionalProperties"] is False
@@ -172,3 +172,44 @@ def test_internal_error_is_generic():
     r = call(Boom(), "prompts/list")
     assert r["error"] == {"code": -32603, "message": "Internal error"}
     assert "secret" not in json.dumps(r)
+
+
+def suggest(m, args=None):
+    return tool(m, "suggest_prompts", args or {})
+
+
+def test_suggest_shape(manager):
+    r = suggest(manager, {"query": "welcome"})
+    assert r["content"] == [{"type": "text", "text": "2 suggestions"}]
+    s = r["structuredContent"]
+    assert s["orrery"] == 1 and s["type"] == "suggestions"
+    sl = slugs(manager)
+    first = s["items"][0]
+    assert first["id"] == sl["Welcome Msg"] and first["title"] == "Welcome Msg"
+    assert first["subtitle"].startswith("Greetings \u00b7 Hello [[name]]") and len(first["subtitle"]) <= 200
+    assert first["variables"] == ["name", "place"]  # order of first appearance
+    assert first["fill"] == {"tool": "render_prompt", "args": {"name": "Welcome Msg"}}
+    assert "variables" not in s["items"][1]  # none -> omitted
+
+
+def test_suggest_limit_and_skip_rule(manager):
+    for i in range(25):
+        manager.add_prompt(Prompt(f"P{i:02d}", "c"))
+    assert len(suggest(manager)["structuredContent"]["items"]) == 8
+    assert len(suggest(manager, {"limit": 20})["structuredContent"]["items"]) == 20
+    manager.add_prompt(Prompt("Many", " ".join(f"[[v{i}]]" for i in range(11))))
+    manager.add_prompt(Prompt("Many ok", " ".join(f"[[v{i}]]" for i in range(10))))
+    titles = [i["title"] for i in suggest(manager, {"query": "many", "limit": 20})["structuredContent"]["items"]]
+    assert titles == ["Many ok"]
+
+
+def test_suggest_bad_args(manager):
+    for args in ({"x": 1}, {"limit": 21}, {"limit": 0}, {"query": "x" * 201}, {"query": 5}):
+        assert call(manager, "tools/call", {"name": "suggest_prompts", "arguments": args})["error"]["code"] == -32602
+
+
+def test_render_without_variables(manager):
+    r = tool(manager, "render_prompt", {"name": "Welcome-Msg"})
+    assert r["content"][0]["text"] == "Plain text" and "isError" not in r
+    r = tool(manager, "render_prompt", {"name": "Welcome-Msg", "variables": {}})
+    assert r["content"][0]["text"] == "Plain text"

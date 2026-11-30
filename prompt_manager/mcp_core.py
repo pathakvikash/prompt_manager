@@ -98,7 +98,16 @@ TOOLS = [
         "inputSchema": _obj({
             "name": {"type": "string"},
             "variables": {"type": "object", "additionalProperties": {"type": "string"}},
-        }, ["name", "variables"]),
+        }, ["name"]),
+        "annotations": _RO,
+    },
+    {
+        "name": "suggest_prompts",
+        "description": "Suggest prompt templates for a composer popover; the host fills them with render_prompt.",
+        "inputSchema": _obj({
+            "query": {"type": "string", "maxLength": 200},
+            "limit": {"type": "integer", "minimum": 1, "maximum": 20, "default": 8},
+        }),
         "annotations": _RO,
     },
 ]
@@ -114,11 +123,14 @@ def _check_args(args: Any, schema: Dict[str, Any]) -> Dict[str, Any]:
         t = props[k]["type"]
         if t == "string" and not isinstance(v, str):
             raise _BadParams(f"'{k}' must be a string")
+        if t == "string" and len(v) > props[k].get("maxLength", 10**9):
+            raise _BadParams(f"'{k}' is too long")
         if t == "object" and not isinstance(v, dict):
             raise _BadParams(f"'{k}' must be an object")
         if t == "integer":
-            if isinstance(v, bool) or not isinstance(v, int) or not 1 <= v <= 50:
-                raise _BadParams(f"'{k}' must be an integer from 1 to 50")
+            lo, hi = props[k].get("minimum", 1), props[k].get("maximum", 50)
+            if isinstance(v, bool) or not isinstance(v, int) or not lo <= v <= hi:
+                raise _BadParams(f"'{k}' must be an integer from {lo} to {hi}")
     for k in schema["required"]:
         if k not in args:
             raise _BadParams(f"missing argument '{k}'")
@@ -142,7 +154,8 @@ def _preview(content: str) -> str:
     return s if len(s) <= 160 else s[:157] + "..."
 
 
-def _search(manager, a):
+def _filter(manager, a):
+    """Prompts matching query/category/tag, sorted by name, cut to limit."""
     query = a.get("query", "")
     found = manager.search_prompts(query) if query else manager.list_prompts()
     cat, tag = a.get("category", "").lower(), a.get("tag", "").lower()
@@ -150,7 +163,11 @@ def _search(manager, a):
         found = [p for p in found if p.category.lower() == cat]
     if tag:
         found = [p for p in found if tag in (t.lower() for t in p.tags)]
-    found = sorted(found, key=lambda p: p.name)[: a.get("limit", 20)]
+    return sorted(found, key=lambda p: p.name)[: a.get("limit", 20)]
+
+
+def _search(manager, a):
+    found = _filter(manager, a)
     rows = [[p.name, p.category, ", ".join(p.tags), ", ".join(variables(p.content)), _preview(p.content)] for p in found]
     table = {"orrery": 1, "type": "table", "title": "Prompts",
              "columns": ["name", "category", "tags", "variables", "preview"], "rows": rows}
@@ -180,12 +197,34 @@ def _render(manager, a):
     if p is None:
         return _text(f"Prompt '{a['name']}' not found.", is_error=True)
     try:
-        return _text(_cap(render(p.content, a["variables"]), MAX_CONTENT))
+        return _text(_cap(render(p.content, a.get("variables", {})), MAX_CONTENT))
     except ValueError as e:
         return _text(str(e), is_error=True)
 
 
-_HANDLERS = {"search_prompts": _search, "get_prompt": _get, "render_prompt": _render}
+_VAR_NAME = re.compile(r"[A-Za-z0-9_ -]{1,64}")
+
+
+def _suggest(manager, a):
+    found = _filter(manager, {"query": a.get("query", ""), "limit": 10**6})
+    slug_of = {p.name: s for s, p in _slugs(manager.list_prompts()).items()}
+    items = []
+    for p in found:
+        vs = variables(p.content)
+        if len(vs) > 10 or not all(_VAR_NAME.fullmatch(v) for v in vs):
+            continue
+        item = {"id": slug_of[p.name], "title": p.name[:120],
+                "subtitle": f"{p.category} \u00b7 {_preview(p.content)[:60]}"[:200]}
+        if vs:
+            item["variables"] = vs
+        item["fill"] = {"tool": "render_prompt", "args": {"name": p.name}}
+        items.append(item)
+        if len(items) >= a.get("limit", 8):
+            break
+    return _text(f"{len(items)} suggestions", structured={"orrery": 1, "type": "suggestions", "items": items})
+
+
+_HANDLERS = {"suggest_prompts": _suggest, "search_prompts": _search, "get_prompt": _get, "render_prompt": _render}
 
 
 def _tools_call(manager, params):

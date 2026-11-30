@@ -137,4 +137,6 @@ Environment variables (set the values yourself, keep them out of git):
 - `ORRERY_APP_ID` (default `promptmgr`): must match the app id in the Orrery registration.
 - `PROMPT_MANAGER_FILE`: absolute path of the prompts file (also used by `mcp-stdio`; without it `prompts.json` in the current folder).
 
+The manifest advertises a `suggest` tool (`suggest_prompts`), so Orrery's composer Prompts button can search your prompts and fill their `[[variables]]` through `render_prompt`.
+
 In production this needs a stable public https address (put a reverse proxy in front; the server only binds to localhost). Against a local Orrery dev server, plain `http://localhost:5055` works.

@@ -48,6 +48,7 @@ def test_manifest(env):
     m = r.get_json()
     assert m["manifestVersion"] == 1 and m["id"] == APP_ID and m["auth"] == "orrery-jwt"
     assert m["baseUrl"] == "http://localhost:5055" and m["mcp"]["url"] == "http://localhost:5055/mcp"
+    assert m["suggest"] == {"tool": "suggest_prompts", "label": "Prompts", "minChars": 0}
     assert m["permission"] == "read" and m["capabilities"] == ["table"] and m["deepLinks"] == {}
 
 

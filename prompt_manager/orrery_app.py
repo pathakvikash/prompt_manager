@@ -89,6 +89,7 @@ def manifest():
         "capabilities": ["table"],
         "deepLinks": {},
         "permission": "read",
+        "suggest": {"tool": "suggest_prompts", "label": "Prompts", "minChars": 0},
     })
 
 
