@@ -1,4 +1,5 @@
 import logging
+import os
 from typing import List, Dict, Optional
 from .storage import PromptStorage
 
@@ -35,7 +36,10 @@ class Prompt:
         )
 
 class PromptManager:
-    def __init__(self, storage_file: str = "prompts.json"):
+    def __init__(self, storage_file: Optional[str] = None):
+        if storage_file is None:
+            env_file = os.environ.get("PROMPT_MANAGER_FILE")
+            storage_file = os.path.expanduser(env_file) if env_file else "prompts.json"
         self.storage = PromptStorage(storage_file)
         self.prompts: Dict[str, Prompt] = self._load_prompts()
 

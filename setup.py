@@ -14,6 +14,12 @@ setup(
     install_requires=[
         'Flask',
         'openai',
+        'typer<0.10.0',
+        'click<8.2.0',
+        'rich',
+        'requests',
+        'beautifulsoup4',
+        'ddgs',
     ],
     entry_points={
         'console_scripts': [

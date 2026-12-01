@@ -22,7 +22,7 @@ pip install .
 
 ```bash
 prompt_manager add "My Prompt" "This is the content of my prompt."
-prompt_manager add "Welcome Message" "Hello {name}, welcome!" "Greetings" "personalization" "template"
+prompt_manager add "Welcome Message" "Hello [[name]], welcome!" "Greetings" "personalization" "template"
 prompt_manager list
 prompt_manager search "content"
 prompt_manager --web
@@ -112,3 +112,31 @@ To launch the graphical web interface:
 ```bash
 prompt_manager --web
 ```
+
+## MCP and Orrery:
+
+Prompt variables are written `[[name]]` (letters, digits, `_`, space, `-`). The MCP server is read-only: it can search, get and render prompts, never change them.
+
+**Any MCP client (stdio):**
+
+```bash
+claude mcp add promptmgr -e PROMPT_MANAGER_FILE=/absolute/path/to/prompts.json -- prompt_manager mcp-stdio
+```
+
+**Orrery app (HTTP):**
+
+```bash
+prompt_manager serve-orrery --port 5055   # listens on 127.0.0.1 only
+```
+
+Environment variables (set the values yourself, keep them out of git):
+
+- `PUBLIC_BASE_URL`: the address Orrery reaches this app at (manifest at `/.well-known/orrery-app.json`, MCP at `/mcp`).
+- `ORRERY_APP_SECRET`: the per-app secret Orrery shows once at registration (at least 32 characters). Without it every `/mcp` call is refused with 401.
+- `ALLOWED_EMAILS`: comma list of emails allowed to use the app. Unset means everyone is denied.
+- `ORRERY_APP_ID` (default `promptmgr`): must match the app id in the Orrery registration.
+- `PROMPT_MANAGER_FILE`: absolute path of the prompts file (also used by `mcp-stdio`; without it `prompts.json` in the current folder).
+
+The manifest advertises a `suggest` tool (`suggest_prompts`), so Orrery's composer Prompts button can search your prompts and fill their `[[variables]]` through `render_prompt`.
+
+In production this needs a stable public https address (put a reverse proxy in front; the server only binds to localhost). Against a local Orrery dev server, plain `http://localhost:5055` works.

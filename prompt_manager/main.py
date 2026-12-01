@@ -1,4 +1,5 @@
 import os
+import sys
 from pathlib import Path
 from typing import Annotated, Optional 
 import logging 
@@ -162,8 +163,44 @@ def clear_history_command(
     handlers.handle_clear_history(tracker, ui, event_type, user_id)
 
 
+@app.command(name="serve-orrery")
+def serve_orrery_command(
+    port: Annotated[int, typer.Option("--port", help="Port to listen on (127.0.0.1 only)")] = 5055,
+):
+    "Serve the read-only Orrery app and MCP endpoint on 127.0.0.1"
+    from .orrery_app import app as orrery_app
+    # load_dotenv=False: Flask would otherwise read FLASK_DEBUG from a local .env/.flaskenv
+    orrery_app.run(host="127.0.0.1", port=port, debug=False, load_dotenv=False)
+
+
+@app.command(name="mcp-stdio")
+def mcp_stdio_command():
+    "Run a read-only MCP server on stdin/stdout (one JSON-RPC message per line)"
+    import json
+    import sys
+    from .mcp_core import dispatch
+    out, sys.stdout = sys.stdout, sys.stderr  # only JSON-RPC may reach the real stdout
+    for line in sys.stdin.buffer:
+        if not line.strip():
+            continue
+        try:
+            try:
+                msg = json.loads(line.decode("utf-8"))
+            except (ValueError, RecursionError):
+                resp = {"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}
+            else:
+                resp = dispatch(msg, PromptManager())
+        except Exception as e:  # a bad line or prompts file must not kill the server
+            logger.error("mcp-stdio error: %s", type(e).__name__)
+            resp = {"jsonrpc": "2.0", "id": None, "error": {"code": -32603, "message": "Internal error"}}
+        if resp is not None:
+            out.write(json.dumps(resp) + "\n")
+            out.flush()
+
+
 def main():
-    memory_manager.initialize_memory_db() 
+    if sys.argv[1:2] not in (["mcp-stdio"], ["serve-orrery"]):  # these stay read-only: no memory.db
+        memory_manager.initialize_memory_db()
     app()
 
 if __name__ == "__main__":
