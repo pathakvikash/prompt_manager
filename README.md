@@ -140,3 +140,18 @@ Environment variables (set the values yourself, keep them out of git):
 The manifest advertises a `suggest` tool (`suggest_prompts`), so Orrery's composer Prompts button can search your prompts and fill their `[[variables]]` through `render_prompt`.
 
 In production this needs a stable public https address (put a reverse proxy in front; the server only binds to localhost). Against a local Orrery dev server, plain `http://localhost:5055` works.
+
+### Deploy on Fly.io
+
+`Dockerfile` and `fly.toml` run the same Flask app under gunicorn with prompts on a volume (`/data/prompts.json`). The app name and `PUBLIC_BASE_URL` in `fly.toml` must match; change both if `promptmgr-orrery` is taken.
+
+```bash
+fly launch --no-deploy --copy-config
+fly volumes create prompts_data --size 1 --region sin
+fly secrets set ALLOWED_EMAILS=you@example.com   # ORRERY_APP_SECRET comes after registering in Orrery
+fly deploy
+fly ssh sftp shell   # then: put prompts.json /data/prompts.json
+curl https://promptmgr-orrery.fly.dev/.well-known/orrery-app.json
+```
+
+Register that manifest URL in Orrery Settings, then `fly secrets set ORRERY_APP_SECRET=<secret shown once>`.

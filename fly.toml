@@ -1,0 +1,20 @@
+# Orrery MCP app. Secrets via `fly secrets set` (never commit): ORRERY_APP_SECRET, ALLOWED_EMAILS
+app = "promptmgr-orrery"
+primary_region = "sin"
+
+[build]
+
+[env]
+  ORRERY_APP_ID = "promptmgr"
+  PUBLIC_BASE_URL = "https://promptmgr-orrery.fly.dev"
+
+[mounts]
+  source = "prompts_data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
